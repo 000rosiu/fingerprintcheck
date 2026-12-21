@@ -314,6 +314,148 @@ async function modWebRTC(r) {
   r.part('rtc', `${list.length}:${mdns.length}`);
 }
 
+const LOCAL_PORTS = [
+  [22, 'SSH'], [80, 'HTTP'], [443, 'HTTPS'], [3000, 'Node / React dev'], [3001, 'Dev server alt'],
+  [5000, 'Flask / UPnP'], [5173, 'Vite'], [6463, 'Discord RPC'], [8000, 'HTTP alt'],
+  [8080, 'HTTP proxy'], [8081, 'HTTP alt'], [8443, 'HTTPS alt'], [8888, 'Jupyter'],
+  [9000, 'Portainer / PHP-FPM'], [9090, 'Prometheus'], [11434, 'Ollama'],
+  [3306, 'MySQL'], [5432, 'PostgreSQL'], [6379, 'Redis'], [27017, 'MongoDB'],
+];
+
+function probeFetch(port, ms) {
+  return new Promise(resolve => {
+    const t0 = performance.now(); const ctl = new AbortController(); let done = false;
+    const finish = (status, detail = '') => {
+      if (done) return; done = true; clearTimeout(t);
+      try { ctl.abort(); } catch { /* */ }
+      resolve({ status, ms: Math.round(performance.now() - t0), detail });
+    };
+    const t = setTimeout(() => finish('timeout'), ms);
+    try {
+      fetch(`http://127.0.0.1:${port}/`, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: ctl.signal })
+        .then(() => finish('http'))
+        .catch(e => finish(e?.name === 'AbortError' ? 'timeout' : 'error', e?.message || e?.name || 'error'));
+    } catch (e) { finish('error', e?.message || String(e)); }
+  });
+}
+
+function probeWS(port, ms) {
+  return new Promise(resolve => {
+    const t0 = performance.now(); let done = false; let ws;
+    const finish = status => {
+      if (done) return; done = true; clearTimeout(t);
+      try { ws?.close(); } catch { /* */ }
+      resolve({ status, ms: Math.round(performance.now() - t0) });
+    };
+    const t = setTimeout(() => finish('timeout'), ms);
+    try { ws = new WebSocket(`ws://127.0.0.1:${port}/`); }
+    catch (e) { return finish(/security|insecure|mixed/i.test(e?.message || '') || e?.name === 'SecurityError' ? 'policy' : 'error'); }
+    ws.onopen = () => finish('open');
+    ws.onerror = () => finish('error');
+    ws.onclose = () => finish('error');
+  });
+}
+
+async function probeLocalPort(port, ms = 800) {
+  const [f, w] = await Promise.all([probeFetch(port, ms), probeWS(port, ms)]);
+  if (f.status === 'http') return { reachable: true, via: 'HTTP', ms: f.ms, code: 'http' };
+  if (w.status === 'open') return { reachable: true, via: 'WebSocket', ms: w.ms, code: 'ws' };
+  if (w.status === 'policy' && f.status !== 'http') {
+    return { reachable: false, via: '', ms: Math.min(f.ms, w.ms), code: 'policy', detail: 'blocked by browser mixed-content policy' };
+  }
+  if (f.status === 'timeout' || w.status === 'timeout') return { reachable: false, via: '', ms: Math.max(f.ms, w.ms), code: 'timeout', detail: 'no answer (timeout / filtered)' };
+  return { reachable: false, via: '', ms: Math.max(f.ms, w.ms), code: 'closed', detail: 'refused or blocked' };
+}
+
+async function modPortScan(r) {
+  r.row('Scope', '127.0.0.1 only — fixed list of 20 common local ports');
+  r.row('Methods', 'HTTP fetch (no-cors) + WebSocket handshake, error and timing');
+  r.row('Status', 'Idle — nothing is probed until you click', 'info');
+  r.html('<div class="actions-row"><button class="btn secondary" id="portscan-btn" data-act="portscan" type="button">Run local port probe</button></div><div id="portscan-out"></div>');
+  r.note('Active test, run only on demand. A malicious page can use the same fetch/WebSocket probes to detect services on your machine unless the browser or an extension like Port Authority blocks local requests. Results are heuristic: closed ports and policy blocks can look identical, and only HTTP/WebSocket services are detected. Nothing on the LAN or internet is scanned.');
+}
+
+let portScanToken = 0;
+async function runPortProbe() {
+  const out = $('#portscan-out'); if (!out) return;
+  const btn = $('#portscan-btn'); if (btn) btn.disabled = true;
+  const token = ++portScanToken;
+  const results = []; let idx = 0;
+  out.innerHTML = `<div class="loading"><i class="spin"></i><span>Probing 127.0.0.1… 0/${LOCAL_PORTS.length}</span></div>`;
+
+  const worker = async () => {
+    while (token === portScanToken) {
+      const i = idx++; if (i >= LOCAL_PORTS.length) return;
+      const [port, name] = LOCAL_PORTS[i];
+      const res = await probeLocalPort(port);
+      if (token !== portScanToken) return;
+      results.push({ port, name, ...res });
+      const lbl = $('#portscan-out .loading span');
+      if (lbl) lbl.textContent = `Probing 127.0.0.1… ${results.length}/${LOCAL_PORTS.length}`;
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  if (token !== portScanToken || !$('#portscan-out')) return;
+
+  results.sort((a, b) => a.port - b.port);
+  const reach = results.filter(x => x.reachable);
+  const timeouts = results.filter(x => x.code === 'timeout');
+  const policy = results.filter(x => x.code === 'policy');
+  const closed = results.filter(x => x.code === 'closed');
+  const reachText = reach.length ? reach.map(x => `${x.port} (${x.name}, ${x.via})`).join(', ') : 'none detected';
+
+  const rows = [
+    { k: 'Reachable services', v: reachText, s: reach.length ? 'warn' : 'good' },
+    { k: 'Summary', v: `${reach.length} reachable · ${closed.length} refused/blocked · ${timeouts.length} timed out · ${policy.length} policy-blocked` },
+  ];
+  const detailRows = results.map(x => ({
+    k: `127.0.0.1:${x.port} · ${x.name}`,
+    v: x.reachable ? `${x.via} response (${x.ms} ms)` : `${x.detail} (${x.ms} ms)`,
+    s: x.reachable ? 'warn' : x.code === 'policy' ? 'info' : '',
+  }));
+  if (policy.length) rows.push({ k: 'Browser policy', v: `Mixed-content or local-network policy blocked ${policy.length} probe(s)`, s: 'info' });
+
+  out.innerHTML = rows.map(rowHTML).join('') +
+    `<details class="more"><summary>All probed ports (${results.length})</summary>${detailRows.map(rowHTML).join('')}</details>` +
+    (reach.length
+      ? '<p class="note">Any website you visit can make these same probes without asking — unless local network requests are blocked in the browser or by an extension.</p>'
+      : '<p class="note">No local HTTP or WebSocket service answered. Closed ports, firewalls and browser policy blocks all look the same from JavaScript.</p>');
+
+  const mod = ctx.modules.portscan;
+  if (mod) {
+    mod.rows = mod.rows.filter(x => !x._ps);
+    mod.rows.push({ k: 'Reachable services', v: reachText, s: reach.length ? 'warn' : 'good', _ps: true });
+    mod.rows.push({ k: 'Probe summary', v: `${results.length} ports checked · ${reach.length} reachable · ${closed.length} refused/blocked · ${timeouts.length} timed out · ${policy.length} policy-blocked`, _ps: true });
+    const st = mod.rows.find(x => x.k === 'Status');
+    if (st) { st.v = reach.length ? `${reach.length} local service(s) detected` : 'No local HTTP/WebSocket service detected'; st.s = reach.length ? 'warn' : 'good'; }
+  }
+
+  ctx.findings = ctx.findings.filter(f => f.mod !== 'portscan');
+  if (reach.length) {
+    ctx.findings.push({
+      mod: 'portscan', sev: 'warn',
+      title: 'Local services are reachable by website scripts',
+      detail: `Responded on 127.0.0.1: ${reach.map(x => x.port + ' (' + x.name + ')').join(', ')}. Any page you visit can probe these silently — the same technique used by port-scanning fingerprint scripts.`,
+      tip: 'Install a blocker such as Port Authority, keep local services authenticated/updated, and prefer browsers with local-network request protection.',
+    });
+  } else {
+    ctx.findings.push({
+      mod: 'portscan', sev: 'good',
+      title: 'No local HTTP/WebSocket service detected',
+      detail: 'Common localhost ports did not answer the probe (closed, filtered, or blocked by browser/extension policy).',
+      tip: '',
+    });
+  }
+  if (ctx.score != null) renderFindings();
+  const card = $('#m-portscan');
+  if (card) {
+    const b = $('.badge', card);
+    const worst = ctx.findings.filter(f => f.mod === 'portscan').sort((a, b2) => SEV_ORDER[a.sev] - SEV_ORDER[b2.sev])[0]?.sev;
+    b.className = 'badge ' + (worst || 'info'); b.textContent = worst ? BADGE[worst] : 'Info';
+  }
+  const btn2 = $('#portscan-btn'); if (btn2) btn2.disabled = false;
+}
+
 async function modDNS(r) {
   const id = (await safe(() => getText('https://bash.ws/id', 5000)))?.trim();
   if (!id || !/^[\w-]{3,64}$/.test(id)) {
@@ -1136,6 +1278,7 @@ const SECTIONS = ['network', 'browser', 'device', 'fp', 'tracking'];
 const MODULES = [
   { id: 'ip', sec: 'network', title: 'IP address & geolocation', desc: 'What every website sees before any script runs.', ext: true, run: modIP },
   { id: 'webrtc', sec: 'network', title: 'WebRTC leak test', desc: 'Can scripts learn your real or local address behind a VPN?', run: modWebRTC },
+  { id: 'portscan', sec: 'network', title: 'Local port scan', desc: 'Active check: which localhost services can a webpage probe?', run: modPortScan },
   { id: 'dns', sec: 'network', title: 'DNS leak test', desc: 'Which resolvers answer for random hostnames.', ext: true, run: modDNS },
   { id: 'tls', sec: 'network', title: 'TLS & transport', desc: 'Protocol, key exchange, SNI encryption and WARP.', run: modTLS },
   { id: 'trace', sec: 'network', title: 'Cloudflare trace', desc: 'What Cloudflare\'s edge sees: data center, TLS, WARP and clock.', ext: true, run: modTrace },
@@ -1287,6 +1430,7 @@ function renderEntropy() {
 let running = false;
 async function start() {
   if (running) return; running = true;
+  portScanToken++;
   document.querySelectorAll('[data-act="rerun"]').forEach(b => (b.disabled = true));
   resetCtx(); doneCount = 0; buildCards();
   const ring = $('#ring'); ring.dataset.tier = 'pending'; $('#score').textContent = '—';
@@ -1337,6 +1481,7 @@ document.addEventListener('click', async e => {
   else if (act === 'export') { if (ctx.score == null) toast('Wait for the scan to finish'); else exportReport(); }
   else if (act === 'copy-fp') { if (!ctx.fpHash) return toast('Fingerprint not ready yet'); toast((await copyText(ctx.fpHash)) ? 'Fingerprint SHA-256 copied' : 'Copy failed'); }
   else if (act === 'geo') runGeo();
+  else if (act === 'portscan') runPortProbe();
   else if (act === 'wipe') { await wipeStorage(); toast('Stored IDs wiped — re-scanning'); start(); }
 });
 
