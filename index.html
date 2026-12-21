@@ -140,18 +140,21 @@
   <section class="block" id="tracking">
     <div class="block-head"><h2><span class="idx">05</span>Tracking &amp; integrity</h2></div>
     <div class="grid" id="grid-tracking"></div>
+    <div class="panel about">
+      <p>All fingerprint collection and analysis runs locally in your browser. This page stores nothing on a server.
+      With <b>External lookups</b> on, your IP is sent to ipify, ipwho.is / ipapi.co / ipinfo.io, Cloudflare, httpbin.org, check.torproject.org, bash.ws, tls.peet.ws and tls.browserleaks.com, and STUN requests go to Google and Cloudflare (WebRTC test).</p>
+      <p class="fine">Limits of a JavaScript-only test: it cannot see your TLS fingerprint (JA3/JA4), TCP/IP stack traits or HTTP/2 settings, which servers can also use to identify you.</p>
+    </div>
   </section>
 
   <noscript><p class="panel">This tool needs JavaScript — which is exactly what trackers use to fingerprint you.</p></noscript>
 </main>
 
 <footer class="foot">
-  <p>All fingerprint collection and analysis runs locally in your browser. This page stores nothing on a server.
-  With <b>External lookups</b> on, your IP is sent to ipify, ipwho.is / ipapi.co / ipinfo.io, Cloudflare, httpbin.org, check.torproject.org, bash.ws, tls.peet.ws and tls.browserleaks.com, and STUN requests go to Google and Cloudflare (WebRTC test).</p>
-  <p class="fine">Limits of a JavaScript-only test: it cannot see your TLS fingerprint (JA3/JA4), TCP/IP stack traits or HTTP/2 settings, which servers can also use to identify you.</p>
+  <p>Copyright (C) 000rosiu / VIMLworks Research - AGPLv3</p>
 </footer>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script src="script.js"></script>
+<script src="script.js" data-cfasync="false"></script>
 </body>
 </html>

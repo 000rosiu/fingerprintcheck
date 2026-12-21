@@ -229,9 +229,13 @@ details.more[open] summary::before { content: '▾ '; }
 .progress { height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 8px 0; }
 .progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .15s; }
 
+.about { margin-top: 16px; }
+.about p { margin: 0 0 8px; max-width: 110ch; }
+.about p:last-child { margin-bottom: 0; }
+
 /* footer + toast */
-.foot { max-width: 1320px; margin: 40px auto 0; padding: 24px clamp(16px, 3vw, 36px) 48px; color: var(--muted); font-size: 12.5px; border-top: 1px solid var(--line); }
-.foot p { margin: 0 0 8px; max-width: 110ch; }
+.foot { max-width: 1320px; margin: 40px auto 0; padding: 24px clamp(16px, 3vw, 36px) 48px; color: var(--dim); font-size: 12.5px; border-top: 1px solid var(--line); }
+.foot p { margin: 0; max-width: 110ch; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 24px); opacity: 0; pointer-events: none; background: var(--panel-2); color: var(--text); border: 1px solid var(--line-2); box-shadow: 0 12px 32px rgba(0, 0, 0, .5); padding: 10px 18px; border-radius: 10px; font-size: 13px; transition: all .25s; z-index: 100;  }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 

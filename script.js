@@ -1340,7 +1340,7 @@ document.addEventListener('click', async e => {
   else if (act === 'wipe') { await wipeStorage(); toast('Stored IDs wiped — re-scanning'); start(); }
 });
 
-window.addEventListener('DOMContentLoaded', () => {
+function init() {
   const tg = $('#ext-toggle'); tg.checked = CFG.external;
   tg.addEventListener('change', () => { CFG.external = tg.checked; safeSync(() => localStorage.setItem('000r_ext', CFG.external ? '1' : '0')); start(); });
 
@@ -1349,5 +1349,8 @@ window.addEventListener('DOMContentLoaded', () => {
   map.forEach((_, id) => { const s = document.getElementById(id); if (s) io.observe(s); });
 
   start();
-});
+}
+
+if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', init, { once: true });
+else init();
 })();
